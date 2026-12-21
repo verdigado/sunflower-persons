@@ -7,7 +7,7 @@ on:
     types: [published]
 
 env:
-  NODE_VERSION: 22
+  NODE_VERSION: 24
 
 # contents: push the bump branch, pull-requests: open the bump PR afterwards.
 permissions:
@@ -50,9 +50,9 @@ jobs:
         id: npm-cache-dir
         with:
           path: node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          key: ${{ runner.os }}-node-${{ env.NODE_VERSION }}-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-node-
+            ${{ runner.os }}-node-${{ env.NODE_VERSION }}-
 
       - name: Install npm packages
         if: steps.npm-cache-dir.outputs.cache-hit != 'true'
@@ -64,7 +64,7 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: 8.2
+          php-version: 8.4
 
       - name: run install composer
         run: |
