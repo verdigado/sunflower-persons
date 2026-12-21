@@ -9,26 +9,44 @@ on:
 env:
   NODE_VERSION: 22
 
+# contents: push the bump branch, pull-requests: open the bump PR afterwards.
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   build-deploy:
     runs-on: ubuntu-latest
 
+    # Stable releases only: tag must start with "v" and must not be a pre-release.
+    if: >-
+      startsWith(github.event.release.tag_name, 'v') &&
+      !contains(github.event.release.tag_name, '-alpha') &&
+      !contains(github.event.release.tag_name, '-beta') &&
+      !contains(github.event.release.tag_name, '-rc')
+
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          # create-changelog.php reads git tag and git log, so it needs the
+          # full history including tags.
+          fetch-depth: 0
 
-      - name: check theme version against tag
+      - name: check plugin version against tag
         run: |
-          PLUGIN_VERSION=$(head  sunflower-persons.php | grep Version | sed -r 's/\*\ version: +//I' | tr -d ' ')
-          V="v"
+          PLUGIN_VERSION=$(grep -m1 -i '^ \* Version:' sunflower-persons.php | sed -r 's/^ \* Version:\s*//I' | tr -d ' \r')
           echo Version in sunflower-persons.php: $PLUGIN_VERSION
-          if [ "$V$PLUGIN_VERSION" != "${{ github.event.release.tag_name }}" ]; then exit 1; fi
+          if [ "v$PLUGIN_VERSION" != "${{ github.event.release.tag_name }}" ]; then
+            echo "::error::Version $PLUGIN_VERSION in sunflower-persons.php does not match tag ${{ github.event.release.tag_name }}"
+            exit 1
+          fi
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Cache node_modules directory
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         id: npm-cache-dir
         with:
           path: node_modules
@@ -52,6 +70,9 @@ jobs:
         run: |
           composer install
 
+      - name: Create changelog
+        run: php create-changelog.php
+
       - name: Make bundle
         run: npm run bundle
 
@@ -67,7 +88,11 @@ jobs:
         uses: ncipollo/release-action@v1
         with:
           artifacts: "sunflower-persons-${{ github.event.release.tag_name }}.zip"
+          makeLatest: true
+          prerelease: false
           allowUpdates: true
+          omitBodyDuringUpdate: true
+          omitNameDuringUpdate: true
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Provide deploy_key
@@ -92,5 +117,35 @@ jobs:
 
       - name: rsync zipfile, version and changelog
         run: |
-            rsync -a sunflower-persons-${{ github.event.release.tag_name }}.zip version.txt changelog.html production:/var/www/updateserver/sunflower-persons/
-            PLUGIN_VERSION=$(cat version.txt | sed -e 's/^v//')
+          rsync -a sunflower-persons-${{ github.event.release.tag_name }}.zip version.txt changelog.html production:/var/www/updateserver/sunflower-persons/
+
+      # The release tag points at a commit that already carries the released
+      # version, because main is kept one patch level ahead. Move it on again so
+      # the next release can be cut from main without editing anything by hand.
+      # The "Bump ..." message is filtered out of the changelog by
+      # create-changelog.php.
+      - name: Create Version Bump PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git fetch origin main
+          CURRENT=$(grep -m1 -i '^ \* Version:' sunflower-persons.php | sed -r 's/^ \* Version:\s*//I' | tr -d ' \r')
+          NEXT=$(echo "$CURRENT" | awk -F. -v OFS=. '{ $NF += 1; print }')
+          BRANCH="bump-version-$NEXT"
+          echo "Preparing bump from $CURRENT to $NEXT on branch $BRANCH"
+
+          git checkout -B $BRANCH
+          sed -i "0,/^ \* Version:.*/s// * Version: $NEXT/" sunflower-persons.php
+          php create-changelog.php
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add sunflower-persons.php changelog.html
+          git commit -m "Bump version to $NEXT"
+          git push origin $BRANCH
+
+          gh pr create \
+            --title "Bump version to $NEXT" \
+            --body "Automated version bump after release of v$CURRENT. Please merge to keep main updated." \
+            --base main \
+            --head $BRANCH
