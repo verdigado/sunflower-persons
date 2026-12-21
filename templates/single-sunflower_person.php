@@ -39,7 +39,11 @@ $sunflower_styled_layout = get_post_meta( $post->ID, '_sunflower_styled_layout',
 		require SUNFLOWER_PERSONS_PATH . 'template-parts/related-posts.php';
 	?>
 
-</div>
 <?php
-get_sidebar();
+// Only load the sidebar if the (child) theme provides one. Otherwise WordPress falls back to
+// the deprecated wp-includes/theme-compat/sidebar.php (pages, archives, categories, meta).
+// locate_template() can't be used here, as it also returns the theme-compat file.
+if ( file_exists( get_stylesheet_directory() . '/sidebar.php' ) || file_exists( get_template_directory() . '/sidebar.php' ) ) {
+	get_sidebar();
+}
 get_footer();
